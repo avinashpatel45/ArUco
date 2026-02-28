@@ -1,0 +1,30 @@
+{
+  "name": "GlassAnalyzer — Tempered Glass Fragmentation",
+  "short_name": "GlassAnalyzer",
+  "description": "Industrial tempered glass fragmentation analysis. EN 12150 & ANSI Z97.1 compliant.",
+  "start_url": "/index.html",
+  "display": "fullscreen",
+  "orientation": "portrait",
+  "background_color": "#070c1a",
+  "theme_color": "#0a0f1e",
+  "scope": "/",
+  "lang": "en",
+  "categories": ["utilities", "productivity"],
+  "icons": [
+    {
+      "src": "icons/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "icons/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    }
+  ],
+  "screenshots": [],
+  "prefer_related_applications": false,
+  "related_applications": []
+}
