@@ -1,290 +1,289 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="en" dir="ltr">
 <head>
-  <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
-  <meta name="apple-mobile-web-app-capable" content="yes" />
-  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
-  <meta name="apple-mobile-web-app-title" content="GlassAnalyzer" />
-  <meta name="theme-color" content="#0a0f1e" />
-  <title>GlassAnalyzer — Tempered Glass Fragmentation Analysis</title>
-  <link rel="manifest" href="manifest.json" />
-  <link rel="apple-touch-icon" href="icons/icon-192.png" />
-  <link rel="stylesheet" href="styles.css" />
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover, user-scalable=no">
+  <meta name="theme-color" content="#080b0f">
+  <meta name="description" content="Industrial tempered glass fragmentation analysis — EN 12150 / ANSI Z97.1">
+
+  <!-- PWA meta tags -->
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="GlassQC">
+  <meta name="application-name" content="GlassQC">
+
+  <!-- Icons -->
+  <link rel="apple-touch-icon" sizes="152x152" href="/icons/icon-152.png">
+  <link rel="apple-touch-icon" sizes="192x192" href="/icons/icon-192.png">
+  <link rel="icon" type="image/png" sizes="192x192" href="/icons/icon-192.png">
+
+  <!-- Manifest -->
+  <link rel="manifest" href="/manifest.json">
+
+  <title>Glass Fragment Analyzer</title>
+
+  <!-- Critical CSS -->
+  <link rel="stylesheet" href="/styles.css">
+
+  <!-- TensorFlow.js — loaded early for model warm-up -->
+  <script src="opencv/opencv.js"></script>
+  <script src="tf/tf.min.js"></script>
+  <script src="app.js"></script>
 </head>
+
 <body>
-  <div id="app">
-    <!-- Header -->
-    <header id="app-header">
-      <div class="header-logo">
-        <svg width="28" height="28" viewBox="0 0 28 28" fill="none">
-          <polygon points="14,2 26,8 26,20 14,26 2,20 2,8" fill="none" stroke="#00d4ff" stroke-width="1.5"/>
-          <polygon points="14,6 22,10 22,18 14,22 6,18 6,10" fill="none" stroke="#00d4ff" stroke-width="1" opacity="0.5"/>
-          <circle cx="14" cy="14" r="2" fill="#00d4ff"/>
-        </svg>
-        <span>GlassAnalyzer</span>
+<div id="app">
+
+  <!-- ═══════════════════════════════════════════════════════════════════════
+       TOP BAR
+       ═══════════════════════════════════════════════════════════════════════ -->
+  <header id="topbar">
+    <div class="topbar-logo">GlassQC</div>
+    <div class="topbar-spacer"></div>
+    <nav class="topbar-nav">
+      <button class="nav-btn" onclick="UI.showTab('camera')" data-tab="camera">
+        CAM
+      </button>
+      <button class="nav-btn" onclick="UI.showTab('results')" data-tab="results">
+        RESULT
+      </button>
+      <button class="nav-btn" style="position:relative" onclick="UI.showTab('history')" data-tab="history">
+        LOG
+        <span id="history-badge" class="nav-badge"></span>
+      </button>
+    </nav>
+  </header>
+
+  <!-- ═══════════════════════════════════════════════════════════════════════
+       SCREEN: CAMERA
+       ═══════════════════════════════════════════════════════════════════════ -->
+  <section id="screen-camera" class="screen active">
+
+    <!-- Live preview -->
+    <video id="camera-video" autoplay playsinline muted></video>
+
+    <!-- Alignment overlay -->
+    <div id="camera-overlay">
+      <div class="cam-corners">
+        <div class="cam-corner-br"></div>
+        <div class="cam-corner-bl"></div>
       </div>
-      <div class="header-actions">
-        <button id="btn-history" class="icon-btn" title="Report History">
-          <svg width="20" height="20" viewBox="0 0 20 20" fill="none">
-            <rect x="3" y="5" width="14" height="2" rx="1" fill="currentColor"/>
-            <rect x="3" y="9" width="10" height="2" rx="1" fill="currentColor"/>
-            <rect x="3" y="13" width="12" height="2" rx="1" fill="currentColor"/>
-          </svg>
+      <div class="cam-crosshair"><div class="dot"></div></div>
+    </div>
+
+    <!-- Status bar -->
+    <div id="camera-status-bar">
+      <span id="camera-status">Starting camera…</span>
+    </div>
+
+    <!-- Capture preview thumbnail -->
+    <div id="preview-overlay" class="hidden">
+      <img id="capture-preview" alt="Captured frame">
+    </div>
+
+    <!-- Bottom controls -->
+    <div id="camera-controls">
+      <!-- Glass parameters -->
+      <div id="settings-row">
+        <div class="select-wrap">
+          <label>Glass Thickness</label>
+          <select id="thickness-select">
+            <option value="3">3 mm</option>
+            <option value="4">4 mm</option>
+            <option value="5">5 mm</option>
+            <option value="6" selected>6 mm</option>
+            <option value="8">8 mm</option>
+            <option value="10">10 mm</option>
+            <option value="12">12 mm</option>
+            <option value="15">15 mm</option>
+            <option value="19">19 mm</option>
+          </select>
+        </div>
+        <div class="select-wrap">
+          <label>Standard</label>
+          <select id="standard-select">
+            <option value="EN_12150" selected>EN 12150</option>
+            <option value="ANSI_Z97_1">ANSI Z97.1</option>
+            <option value="BOTH">Both</option>
+          </select>
+        </div>
+      </div>
+
+      <!-- Action buttons -->
+      <div id="action-row">
+        <button id="btn-retake" onclick="App.capturedImageData && UI.showScreen('camera')">
+          ↺ Retake
         </button>
-        <button id="btn-settings" class="icon-btn" title="Standards Settings">
-          <svg width="20" height="20" viewBox="0 0 20 20" fill="none">
-            <circle cx="10" cy="10" r="3" stroke="currentColor" stroke-width="1.5"/>
-            <path d="M10 2v2M10 16v2M2 10h2M16 10h2M4.22 4.22l1.42 1.42M14.36 14.36l1.42 1.42M4.22 15.78l1.42-1.42M14.36 5.64l1.42-1.42" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>
-          </svg>
+        <button id="btn-capture" aria-label="Capture image">
+          ◉
+        </button>
+        <button id="btn-analyze" class="hidden">
+          Analyze →
         </button>
       </div>
-    </header>
+    </div>
+  </section>
 
-    <!-- Main Content -->
-    <main id="main-content">
+  <!-- ═══════════════════════════════════════════════════════════════════════
+       SCREEN: PROCESSING
+       ═══════════════════════════════════════════════════════════════════════ -->
+  <section id="screen-processing" class="screen">
+    <div class="processing-icon">⬡</div>
+    <div class="processing-title">Analyzing</div>
+    <div id="progress-label">Initializing…</div>
+    <div class="progress-track">
+      <div id="progress-bar-fill"></div>
+    </div>
+    <div id="progress-pct">0%</div>
+  </section>
 
-      <!-- Camera Section -->
-      <section id="section-camera" class="card">
-        <div class="section-label">CAPTURE</div>
-        <div id="camera-container">
-          <video id="camera-preview" autoplay playsinline muted></video>
-          <canvas id="overlay-canvas"></canvas>
-          <div id="calibration-overlay">
-            <div class="corner-marker tl"></div>
-            <div class="corner-marker tr"></div>
-            <div class="corner-marker bl"></div>
-            <div class="corner-marker br"></div>
-          </div>
-          <div id="camera-status">
-            <div id="calibration-status" class="status-badge status-waiting">
-              <span class="status-dot"></span>
-              <span id="calibration-text">Awaiting Calibration</span>
-            </div>
-          </div>
-          <div id="camera-placeholder">
-            <svg width="64" height="64" viewBox="0 0 64 64" fill="none">
-              <rect x="8" y="16" width="48" height="36" rx="4" stroke="#00d4ff" stroke-width="2"/>
-              <circle cx="32" cy="32" r="10" stroke="#00d4ff" stroke-width="2"/>
-              <circle cx="32" cy="32" r="4" fill="#00d4ff" opacity="0.5"/>
-              <rect x="24" y="12" width="16" height="6" rx="2" stroke="#00d4ff" stroke-width="1.5"/>
-            </svg>
-            <p>Camera not started</p>
-          </div>
-        </div>
-        <div class="camera-controls">
-          <button id="btn-start-camera" class="btn btn-secondary">
-            <svg width="16" height="16" viewBox="0 0 16 16" fill="none">
-              <circle cx="8" cy="8" r="6" stroke="currentColor" stroke-width="1.5"/>
-              <circle cx="8" cy="8" r="3" fill="currentColor"/>
-            </svg>
-            Start Camera
-          </button>
-          <button id="btn-capture" class="btn btn-primary" disabled>
-            <svg width="16" height="16" viewBox="0 0 16 16" fill="none">
-              <rect x="1" y="4" width="14" height="10" rx="2" stroke="currentColor" stroke-width="1.5"/>
-              <circle cx="8" cy="9" r="3" stroke="currentColor" stroke-width="1.5"/>
-              <path d="M5 4V3a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v1" stroke="currentColor" stroke-width="1.5"/>
-            </svg>
-            Capture
-          </button>
-        </div>
-        <canvas id="capture-canvas" style="display:none;"></canvas>
-      </section>
+  <!-- ═══════════════════════════════════════════════════════════════════════
+       SCREEN: RESULTS
+       ═══════════════════════════════════════════════════════════════════════ -->
+  <section id="screen-results" class="screen">
 
-      <!-- Analysis Section -->
-      <section id="section-analysis" class="card" style="display:none;">
-        <div class="section-label">ANALYSIS</div>
-        <div id="analysis-preview-container">
-          <canvas id="analysis-canvas"></canvas>
-          <div id="roi-info" class="roi-badge">50×50mm ROI</div>
-        </div>
-        <div class="analysis-controls">
-          <button id="btn-analyze" class="btn btn-primary">
-            <svg width="16" height="16" viewBox="0 0 16 16" fill="none">
-              <path d="M2 8h12M8 2v12" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>
-              <circle cx="8" cy="8" r="6" stroke="currentColor" stroke-width="1.5"/>
-            </svg>
-            Analyze Fragments
-          </button>
-          <button id="btn-retake" class="btn btn-secondary">
-            <svg width="16" height="16" viewBox="0 0 16 16" fill="none">
-              <path d="M3 8a5 5 0 1 0 1-3" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>
-              <path d="M1 5l2 3 3-2" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
-            </svg>
-            Retake
-          </button>
-        </div>
-      </section>
+    <!-- PASS / FAIL badge -->
+    <div id="result-badge" class="result-badge">
+      <div id="result-badge-text">—</div>
+      <div id="result-standard">—</div>
+    </div>
 
-      <!-- Progress Section -->
-      <section id="section-progress" class="card" style="display:none;">
-        <div class="section-label">PROCESSING</div>
-        <div id="progress-container">
-          <div class="progress-ring-container">
-            <svg width="100" height="100" viewBox="0 0 100 100">
-              <circle cx="50" cy="50" r="42" fill="none" stroke="#1a2540" stroke-width="8"/>
-              <circle id="progress-ring" cx="50" cy="50" r="42" fill="none" stroke="#00d4ff" stroke-width="8"
-                stroke-dasharray="263.9" stroke-dashoffset="263.9" stroke-linecap="round"
-                transform="rotate(-90 50 50)"/>
-            </svg>
-            <span id="progress-pct">0%</span>
-          </div>
-          <div id="progress-steps">
-            <div class="progress-step" id="step-preprocess"><span class="step-icon">○</span> Preprocessing image</div>
-            <div class="progress-step" id="step-calibrate"><span class="step-icon">○</span> Detecting calibration markers</div>
-            <div class="progress-step" id="step-homography"><span class="step-icon">○</span> Computing homography</div>
-            <div class="progress-step" id="step-roi"><span class="step-icon">○</span> Generating 50×50mm ROI</div>
-            <div class="progress-step" id="step-contours"><span class="step-icon">○</span> Detecting fragments</div>
-            <div class="progress-step" id="step-ai"><span class="step-icon">○</span> AI filtering</div>
-            <div class="progress-step" id="step-validate"><span class="step-icon">○</span> Applying validation rules</div>
-          </div>
-        </div>
-      </section>
-
-      <!-- Results Section -->
-      <section id="section-results" class="card" style="display:none;">
-        <div class="section-label">RESULTS</div>
-
-        <div id="verdict-banner" class="verdict-banner">
-          <div id="verdict-icon" class="verdict-icon"></div>
-          <div class="verdict-text">
-            <div id="verdict-label">—</div>
-            <div id="verdict-standard">—</div>
-          </div>
-        </div>
-
-        <div class="metrics-grid">
-          <div class="metric-card">
-            <div class="metric-value" id="metric-count">—</div>
-            <div class="metric-label">Fragment Count</div>
-          </div>
-          <div class="metric-card">
-            <div class="metric-value" id="metric-density">—</div>
-            <div class="metric-label">per 2500mm²</div>
-          </div>
-          <div class="metric-card">
-            <div class="metric-value" id="metric-largest">—</div>
-            <div class="metric-label">Largest (mm²)</div>
-          </div>
-          <div class="metric-card">
-            <div class="metric-value" id="metric-avg">—</div>
-            <div class="metric-label">Avg Size (mm²)</div>
-          </div>
-        </div>
-
-        <div id="rule-results" class="rule-results"></div>
-
-        <div class="result-actions">
-          <button id="btn-export" class="btn btn-primary">
-            <svg width="16" height="16" viewBox="0 0 16 16" fill="none">
-              <path d="M8 2v8M5 7l3 3 3-3" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
-              <path d="M3 12h10" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>
-            </svg>
-            Export JSON Report
-          </button>
-          <button id="btn-new-analysis" class="btn btn-secondary">New Analysis</button>
-        </div>
-      </section>
-
-    </main>
-
-    <!-- History Modal -->
-    <div id="modal-history" class="modal" style="display:none;">
-      <div class="modal-backdrop"></div>
-      <div class="modal-panel">
-        <div class="modal-header">
-          <span>Report History</span>
-          <button id="btn-close-history" class="icon-btn">✕</button>
-        </div>
-        <div id="history-list" class="history-list"></div>
+    <!-- Key metrics grid -->
+    <div class="metrics-grid">
+      <div class="metric-card" id="metric-count">
+        <div class="metric-label">Fragments</div>
+        <div class="metric-value">—</div>
+        <div class="metric-unit">per 50×50mm</div>
+      </div>
+      <div class="metric-card" id="metric-largest">
+        <div class="metric-label">Largest</div>
+        <div class="metric-value">—</div>
+        <div class="metric-unit">mm²</div>
+      </div>
+      <div class="metric-card" id="metric-average">
+        <div class="metric-label">Average</div>
+        <div class="metric-value">—</div>
+        <div class="metric-unit">mm²</div>
+      </div>
+      <div class="metric-card" id="metric-density">
+        <div class="metric-label">Density</div>
+        <div class="metric-value">—</div>
+        <div class="metric-unit">/2500mm²</div>
+      </div>
+      <div class="metric-card" id="metric-ppm">
+        <div class="metric-label">Calibration</div>
+        <div class="metric-value">—</div>
+        <div class="metric-unit">px/mm</div>
       </div>
     </div>
 
-    <!-- Settings Modal -->
-    <div id="modal-settings" class="modal" style="display:none;">
-      <div class="modal-backdrop"></div>
-      <div class="modal-panel">
-        <div class="modal-header">
-          <span>Standards & Settings</span>
-          <button id="btn-close-settings" class="icon-btn">✕</button>
-        </div>
-        <div class="settings-content">
-          <div class="setting-group">
-            <label class="setting-label">Active Standard</label>
-            <div class="radio-group">
-              <label class="radio-option">
-                <input type="radio" name="standard" value="EN12150" checked /> EN 12150
-              </label>
-              <label class="radio-option">
-                <input type="radio" name="standard" value="ANSIZ97" /> ANSI Z97.1
-              </label>
-            </div>
-          </div>
-          <div class="setting-group">
-            <label class="setting-label">Glass Thickness (mm)</label>
-            <select id="setting-thickness">
-              <option value="4">4 mm</option>
-              <option value="5">5 mm</option>
-              <option value="6" selected>6 mm</option>
-              <option value="8">8 mm</option>
-              <option value="10">10 mm</option>
-              <option value="12">12 mm</option>
-            </select>
-          </div>
-          <div class="setting-group">
-            <label class="setting-label">AI Confidence Threshold</label>
-            <input type="range" id="setting-confidence" min="0.5" max="0.99" step="0.01" value="0.8" />
-            <span id="setting-confidence-value">0.80</span>
-          </div>
-          <div class="setting-group">
-            <label class="setting-label">Rules JSON (Advanced)</label>
-            <textarea id="setting-rules-json" rows="8" class="json-editor"></textarea>
-          </div>
-          <button id="btn-save-settings" class="btn btn-primary" style="margin-top:12px;">Save Settings</button>
-        </div>
+    <!-- Violations -->
+    <div class="section-label">Validation Details</div>
+    <div id="violations-container">
+      <div class="violation pass-note">
+        <span class="v-icon">◌</span>
+        <span class="v-text">Run analysis to see results</span>
       </div>
     </div>
 
-    <!-- Toast -->
-    <div id="toast" class="toast"></div>
-
-    <!-- Loading overlay for OpenCV init -->
-    <div id="loading-overlay">
-      <div class="loading-content">
-        <div class="loading-spinner"></div>
-        <div id="loading-text">Initializing OpenCV...</div>
-        <div class="loading-sub">First load may take 30–60 seconds</div>
-      </div>
+    <!-- Actions -->
+    <div class="result-actions">
+      <button class="btn-primary" id="btn-export">Export JSON Report</button>
+      <button class="btn-secondary" id="btn-new-analysis">← New Analysis</button>
     </div>
+  </section>
 
-  </div><!-- #app -->
+  <!-- ═══════════════════════════════════════════════════════════════════════
+       SCREEN: HISTORY
+       ═══════════════════════════════════════════════════════════════════════ -->
+  <section id="screen-history" class="screen">
+    <div class="history-header">
+      <h2>Report Log</h2>
+      <button class="btn-icon" id="btn-export-all">Export All</button>
+    </div>
+    <div id="history-list"></div>
+  </section>
 
-  <!-- OpenCV.js - must load before app.js -->
-  <script>
-    // OpenCV module callback
-    var Module = {
-      onRuntimeInitialized: function() {
-        console.log('OpenCV.js runtime initialized');
-        document.dispatchEvent(new Event('opencvReady'));
-      }
+  <!-- ═══════════════════════════════════════════════════════════════════════
+       BOTTOM TAB BAR
+       ═══════════════════════════════════════════════════════════════════════ -->
+  <nav id="tabbar">
+    <button class="tab-btn active" data-tab="camera" onclick="UI.showTab('camera')">
+      <span class="tab-icon">⊙</span>
+      Camera
+    </button>
+    <button class="tab-btn" data-tab="results" onclick="UI.showTab('results')">
+      <span class="tab-icon">◈</span>
+      Results
+    </button>
+    <button class="tab-btn" data-tab="history" onclick="UI.showTab('history')">
+      <span class="tab-icon">≡</span>
+      History
+    </button>
+  </nav>
+
+  <!-- ═══════════════════════════════════════════════════════════════════════
+       HISTORY DETAIL MODAL
+       ═══════════════════════════════════════════════════════════════════════ -->
+  <div id="history-modal" onclick="event.target===this&&UI.closeModal()">
+    <div id="history-modal-content"></div>
+  </div>
+
+  <!-- ═══════════════════════════════════════════════════════════════════════
+       TOASTS
+       ═══════════════════════════════════════════════════════════════════════ -->
+  <div id="error-toast" role="alert" aria-live="assertive"></div>
+  <div id="info-toast"  role="status"></div>
+
+  <!-- Hidden canvas for image capture -->
+  <canvas id="capture-canvas" style="display:none"></canvas>
+
+</div><!-- /#app -->
+
+<!-- ─────────────────────────────────────────────────────────────────────────
+     SCRIPTS — load in order
+     ─────────────────────────────────────────────────────────────────────── -->
+
+<!-- TF.js — note: you must download and serve this locally -->
+<!-- For production: download from https://cdn.jsdelivr.net/npm/@tensorflow/tfjs/dist/tf.min.js -->
+<!-- and save as /tf-model/tf.min.js -->
+<script>
+  // Try to load TF.js from local cache first, fallback gracefully
+  (function() {
+    const script = document.createElement('script');
+    script.src = '/tf-model/tf.min.js';
+    script.onerror = function() {
+      console.warn('[App] TF.js not found locally. AI filter will use heuristics.');
     };
-  </script>
-  <script async src="opencv/opencv.js" onerror="handleOpenCVError()"></script>
-  <script>
-    function handleOpenCVError() {
-      console.warn('opencv.js load error - will retry from CDN');
-      var s = document.createElement('script');
-      s.async = true;
-      s.src = 'https://docs.opencv.org/4.8.0/opencv.js';
-      s.onload = function() { console.log('OpenCV loaded from CDN'); };
-      document.head.appendChild(s);
+    document.head.appendChild(script);
+  })();
+</script>
+
+<script src="/db.js"></script>
+<script src="/validation.js"></script>
+<script src="/ui.js"></script>
+<script src="/app.js"></script>
+
+<!-- Install prompt helper -->
+<script>
+  // Store install prompt for "Add to Home Screen"
+  window.addEventListener('beforeinstallprompt', (e) => {
+    e.preventDefault();
+    window._installPrompt = e;
+    console.log('[PWA] Install prompt captured');
+  });
+
+  window.promptInstall = async () => {
+    if (window._installPrompt) {
+      window._installPrompt.prompt();
+      const { outcome } = await window._installPrompt.userChoice;
+      console.log('[PWA] Install outcome:', outcome);
+      window._installPrompt = null;
+    } else {
+      alert('To install: tap Share → Add to Home Screen (iOS) or use browser menu → Install app (Android/Chrome)');
     }
-  </script>
-
-  <!-- TensorFlow.js -->
-  <script src="https://cdn.jsdelivr.net/npm/@tensorflow/tfjs@4.15.0/dist/tf.min.js"></script>
-
-  <script src="app.js" type="module"></script>
+  };
+</script>
 </body>
 </html>

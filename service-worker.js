@@ -1,127 +1,103 @@
 /**
- * GlassAnalyzer Service Worker
- * Provides full offline capability after first load.
+ * service-worker.js
+ * Glass Fragment Analyzer — Service Worker
+ * Cache-first strategy for full offline operation
  */
 
-const CACHE_NAME = 'glass-analyzer-v1';
-const RUNTIME_CACHE = 'glass-runtime-v1';
+const CACHE_NAME = 'glass-analyzer-v1.2';
 
-// Core assets to cache on install
-const PRECACHE_ASSETS = [
+// All assets to pre-cache on install
+const PRE_CACHE_ASSETS = [
   '/',
   '/index.html',
   '/styles.css',
   '/app.js',
+  '/worker.js',
+  '/db.js',
+  '/validation.js',
+  '/ui.js',
   '/manifest.json',
-  '/icons/icon-192.png',
-  '/icons/icon-512.png'
-];
-
-// Large assets cached on first use (not blocking install)
-const LAZY_ASSETS = [
   '/opencv/opencv.js',
-  'https://cdn.jsdelivr.net/npm/@tensorflow/tfjs@4.15.0/dist/tf.min.js'
+  '/tf-model/model.json',
+  '/tf-model/weights.bin',
+  '/icons/icon-192.png',
+  '/icons/icon-512.png',
 ];
 
-// ── Install ──
-self.addEventListener('install', event => {
+// ── Install: pre-cache all assets ──────────────────────────────────────────
+self.addEventListener('install', (event) => {
+  console.log('[SW] Installing v' + CACHE_NAME);
   event.waitUntil(
-    caches.open(CACHE_NAME)
-      .then(cache => {
-        console.log('[SW] Pre-caching core assets');
-        return cache.addAll(PRECACHE_ASSETS);
-      })
-      .then(() => self.skipWaiting())
-  );
-});
-
-// ── Activate ──
-self.addEventListener('activate', event => {
-  event.waitUntil(
-    caches.keys().then(cacheNames => {
-      return Promise.all(
-        cacheNames
-          .filter(name => name !== CACHE_NAME && name !== RUNTIME_CACHE)
-          .map(name => {
-            console.log('[SW] Deleting old cache:', name);
-            return caches.delete(name);
+    caches.open(CACHE_NAME).then(async (cache) => {
+      // Cache assets individually so one failure doesn't block all
+      const results = await Promise.allSettled(
+        PRE_CACHE_ASSETS.map((url) =>
+          cache.add(url).catch((err) => {
+            console.warn(`[SW] Failed to cache ${url}:`, err.message);
           })
+        )
       );
-    }).then(() => self.clients.claim())
+      const failed = results.filter((r) => r.status === 'rejected').length;
+      console.log(`[SW] Pre-cached ${PRE_CACHE_ASSETS.length - failed} assets`);
+    }).then(() => self.skipWaiting())
   );
 });
 
-// ── Fetch Strategy ──
-self.addEventListener('fetch', event => {
-  const { request } = event;
-  const url = new URL(request.url);
-
-  // Skip non-GET
-  if (request.method !== 'GET') return;
-
-  // Skip chrome-extension and other non-http
-  if (!url.protocol.startsWith('http')) return;
-
-  event.respondWith(handleFetch(request));
+// ── Activate: clean up old caches ──────────────────────────────────────────
+self.addEventListener('activate', (event) => {
+  console.log('[SW] Activating');
+  event.waitUntil(
+    caches.keys().then((keys) =>
+      Promise.all(
+        keys
+          .filter((key) => key !== CACHE_NAME)
+          .map((key) => {
+            console.log('[SW] Deleting old cache:', key);
+            return caches.delete(key);
+          })
+      )
+    ).then(() => self.clients.claim())
+  );
 });
 
-async function handleFetch(request) {
-  const url = new URL(request.url);
+// ── Fetch: cache-first with network fallback ───────────────────────────────
+self.addEventListener('fetch', (event) => {
+  // Skip non-GET and cross-origin requests
+  if (event.request.method !== 'GET') return;
+  if (!event.request.url.startsWith(self.location.origin)) return;
 
-  // Cache-first for core app assets (same origin)
-  if (url.origin === self.location.origin) {
-    const cached = await caches.match(request);
-    if (cached) return cached;
-
-    // Try network then cache
-    try {
-      const response = await fetch(request);
-      if (response.ok) {
-        const cache = await caches.open(CACHE_NAME);
-        cache.put(request, response.clone());
+  event.respondWith(
+    caches.match(event.request).then((cached) => {
+      if (cached) {
+        // Serve from cache immediately
+        return cached;
       }
-      return response;
-    } catch {
-      return new Response('Offline — resource not cached', { status: 503 });
-    }
-  }
 
-  // Stale-while-revalidate for CDN assets (TF.js, etc.)
-  const cached = await caches.match(request);
-
-  const networkFetch = fetch(request).then(response => {
-    if (response.ok) {
-      caches.open(RUNTIME_CACHE).then(cache => {
-        cache.put(request, response.clone());
-      });
-    }
-    return response;
-  }).catch(() => null);
-
-  if (cached) {
-    // Return cache immediately, update in background
-    networkFetch; // trigger background update
-    return cached;
-  }
-
-  // No cache — must fetch
-  const response = await networkFetch;
-  if (response) return response;
-
-  return new Response('Offline — CDN resource not cached yet', {
-    status: 503,
-    headers: { 'Content-Type': 'text/plain' }
-  });
-}
-
-// ── Background Sync (future reports queue) ──
-self.addEventListener('sync', event => {
-  if (event.tag === 'sync-reports') {
-    event.waitUntil(syncReports());
-  }
+      // Not cached — try network, then cache the response
+      return fetch(event.request)
+        .then((response) => {
+          if (!response || response.status !== 200 || response.type === 'opaque') {
+            return response;
+          }
+          // Clone because response is a stream — can only be consumed once
+          const toCache = response.clone();
+          caches.open(CACHE_NAME).then((cache) => cache.put(event.request, toCache));
+          return response;
+        })
+        .catch(() => {
+          // Network failed and not cached — return offline fallback for HTML
+          if (event.request.headers.get('accept')?.includes('text/html')) {
+            return caches.match('/index.html');
+          }
+          return new Response('Offline', { status: 503 });
+        });
+    })
+  );
 });
 
-async function syncReports() {
-  // Placeholder: in a connected deployment, sync reports to server
-  console.log('[SW] Background sync triggered (offline-only mode)');
-}
+// ── Message handler for manual cache update ────────────────────────────────
+self.addEventListener('message', (event) => {
+  if (event.data === 'SKIP_WAITING') {
+    self.skipWaiting();
+  }
+});
